@@ -7,7 +7,10 @@ import Testing
 enum XcodeSymbolGenerator {
 
   /// False where the selected Xcode has no symbol generator, so the tests below are skipped there.
-  static let isAvailable = run(["generate-symbols", "--help"])?.status == 0
+  ///
+  /// Read from the list of subcommands the tool prints. Asking the subcommand itself for `--help` does not
+  /// tell: Xcode 16 has no `generate-symbols`, and `xcstringstool generate-symbols --help` still exits with 0.
+  static let isAvailable = run(["--help"])?.output.contains("generate-symbols") == true
 
   /// Whether Xcode's generator accepts a catalog with these `strings`. It exits with an error for a catalog it
   /// rejects, which is what fails an Xcode build.
