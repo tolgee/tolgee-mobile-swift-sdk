@@ -70,3 +70,20 @@ jobs:
     - name: Run tests with coverage
       run: |
         swift test --no-parallel --enable-code-coverage
+
+    # `swift test` above skips testGeneratedTypedKeys wherever SwiftPM copies a
+    # String Catalog into the resource bundle unprocessed, which is what its
+    # native build system does. Xcode's build system compiles catalogs on every
+    # Xcode, so this run is the one that checks the generated typed keys return
+    # the catalog's strings. The step fails if the test did not run and pass,
+    # so a skip can't hide here.
+    - name: Run the typed-keys test through Xcode's build system
+      run: |
+        xcodebuild test -scheme Tolgee-Package -destination 'platform=macOS' \
+          -only-testing:TolgeeTests -skipPackagePluginValidation \
+          > xcodebuild-test.log 2>&1 || { tail -n 200 xcodebuild-test.log; exit 1; }
+        grep -E "Test run with|testGeneratedTypedKeys|TEST SUCCEEDED" xcodebuild-test.log
+        if ! grep -q "Test testGeneratedTypedKeys() passed" xcodebuild-test.log; then
+          echo "::error::testGeneratedTypedKeys did not run and pass under xcodebuild"
+          exit 1
+        fi

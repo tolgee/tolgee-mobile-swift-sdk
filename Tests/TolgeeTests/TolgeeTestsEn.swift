@@ -3,9 +3,11 @@ import Testing
 
 @testable import Tolgee
 
-/// Older toolchains copy a String Catalog into a package's resource bundle unprocessed instead of compiling it
-/// (`swift build` under Xcode 16 logs "Copying TypedKeys.xcstrings"), so no table exists at run time and every
-/// lookup returns the key. Xcode's own build system, and SwiftPM in Xcode 26 and later, compile it.
+/// SwiftPM's native build system copies a String Catalog into a package's resource bundle unprocessed instead of
+/// compiling it (`swift test` under Xcode 16 and Xcode 26 logs "Copying TypedKeys.xcstrings"), so no table exists
+/// at run time and every lookup returns the key. Xcode's own build system compiles it, and so does SwiftPM with
+/// Swift Build, its default build system from Xcode 27. CI runs this test through `xcodebuild`, where it can't
+/// be skipped.
 private let typedKeysCatalogIsCompiled =
   Bundle.module.path(forResource: "TypedKeys", ofType: "strings", inDirectory: nil, forLocalization: "en") != nil
 
