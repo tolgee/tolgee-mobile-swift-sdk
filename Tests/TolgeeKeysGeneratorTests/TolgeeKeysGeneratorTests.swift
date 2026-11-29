@@ -148,12 +148,36 @@ struct TolgeeKeysGeneratorTests {
 
   @Test func percentSignInPlainTextIsNotAParameter() throws {
     let result = try generate(
-      strings: #""Get 50% off" : {}, "fee" : \#(text("A 3% fee applies to %@")), "Save 20%!" : {}, "all" : \#(text("100%"))"#)
+      strings: #""Get 50% off" : {}, "Save 20%!" : {}, "all" : \#(text("100%")), "fee" : \#(text("A 3%% fee applies to %@"))"#)
     #expect(result.code.contains("static var `get50Off`: TolgeeKey {"))
-    #expect(result.code.contains("static func `fee`(_ arg1: String) -> TolgeeKey {"))
     #expect(result.code.contains("static var `save20`: TolgeeKey {"))
     #expect(result.code.contains("static var `all`: TolgeeKey {"))
+    #expect(result.code.contains("static func `fee`(_ arg1: String) -> TolgeeKey {"))
     #expect(result.warnings.isEmpty)
+  }
+
+  /// A key with arguments is formatted with `String(format:)`, which reads a lone `%` as the start of a
+  /// specifier: "A 3% fee applies to %@" comes out as "A 3-0.000000ee applies to (null)".
+  @Test func lonePercentInAKeyWithArgumentsSkipsTheKey() throws {
+    let result = try generate(
+      strings: #"""
+        "fee" : \#(text("A 3% fee applies to %@")),
+        "trailing" : \#(text("%@ saves 50%")),
+        "progress" : \#(text("%lld% complete")),
+        "other_language" : { "localizations" : { "en" : \#(unit("%@ off")), "cs" : \#(unit("Sleva 50% pro všechny")) } },
+        "escaped" : \#(text("%lld%% complete"))
+        """#)
+    #expect(!result.code.contains("`fee`"))
+    #expect(!result.code.contains("`trailing`"))
+    #expect(!result.code.contains("`progress`"))
+    #expect(!result.code.contains("`otherLanguage`"))
+    #expect(result.code.contains("static func `escaped`(_ arg1: Int) -> TolgeeKey {"))
+    #expect(result.warnings.count == 4)
+    #expect(
+      result.warnings.contains(
+        "Key \"fee\" skipped: the % in \"A 3% fee appli…\" has to be written %%, because a text with arguments "
+          + "reads a lone % as a format specifier."))
+    #expect(result.warnings.contains { $0.hasPrefix("Key \"other_language\" skipped: the % in \"Sleva 50% pro všech…\"") })
   }
 
   @Test func unreadableSpecifiersSkipTheKey() throws {

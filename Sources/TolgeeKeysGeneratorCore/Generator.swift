@@ -196,8 +196,11 @@ private func parameters(of entry: Catalog.Entry, key: String, sourceLanguage: St
     }
 
     var types: [Int: String] = [:]
+    var lonePercent: String?
     for (text, substitutions) in allTexts {
-        for (position, type) in try parameters(in: text, substitutions: substitutions) {
+        let parsed = try parameters(in: text, substitutions: substitutions)
+        lonePercent = lonePercent ?? parsed.lonePercent
+        for (position, type) in parsed.types {
             if let existing = types[position], existing != type {
                 throw UnsupportedKey(reason: "argument \(position) is \(existing) in one text and \(type) in another")
             }
@@ -205,6 +208,14 @@ private func parameters(of entry: Catalog.Entry, key: String, sourceLanguage: St
         }
     }
     guard let last = types.keys.max() else { return [] }
+    // Without arguments a text is shown as it is written, so "50% off" is fine. With arguments every text of
+    // the key goes through `String(format:)`, which reads a lone `%` as the start of a specifier: "3% fee for %@"
+    // comes out as "3-0.000000ee for (null)", and at best the percent sign is dropped.
+    if let lonePercent {
+        throw UnsupportedKey(
+            reason: "the % in \(lonePercent) has to be written %%, because a text with arguments reads a lone % "
+                + "as a format specifier")
+    }
     return try (1...last).map { position in
         guard let type = types[position] else {
             throw UnsupportedKey(reason: "no text uses argument \(position)")
@@ -255,15 +266,16 @@ private let specifier = try! NSRegularExpression(
     pattern: #"%(?:([0-9]+)\$)?(?:#@([^@]+)@|[-+#0]*(?:[0-9]+|\*)?(?:\.(?:[0-9]+|\*)?)?(hh|h|ll|l|q|L|z|t|j)?([@dDiuUxXoOcCfFeEgGaAsSp%]))"#
 )
 
-/// Swift types of the format arguments of one text, by their position.
+/// Swift types of the format arguments of one text, by their position, and an excerpt around the first `%` in
+/// it that is plain text rather than a specifier, if there is one.
 private func parameters(
     in text: String, substitutions: [String: Catalog.Substitution]
-) throws -> [Int: String] {
+) throws -> (types: [Int: String], lonePercent: String?) {
     var types: [Int: String] = [:]
     var next = 1
     var pluralArguments: Set<String> = []
     let matches = specifier.matches(in: text, range: NSRange(text.startIndex..., in: text))
-    try checkForUnreadableSpecifiers(in: text, parsed: matches.map { Range($0.range, in: text)! })
+    let lonePercent = try firstLonePercent(in: text, parsed: matches.map { Range($0.range, in: text)! })
     for match in matches {
         let group = { (index: Int) in Range(match.range(at: index), in: text).map { String(text[$0]) } }
         if group(4) == "%" { continue }
@@ -306,23 +318,40 @@ private func parameters(
             reason: "it has \(pluralArguments.count) plural arguments (\(pluralArguments.sorted().joined(separator: ", "))) "
                 + "and the CDN delivers a single plural per key")
     }
-    return types
+    return (types, lonePercent)
 }
 
-/// A `%` the specifier pattern did not accept is plain text when a space, punctuation or the end of the text
-/// follows it ("50% off", "Save 20%!"). When a letter, digit or specifier character follows, it is a specifier
-/// the generator can't read, such as `%1$1$ld`. Foundation reads such a sequence in its own way, so a member
-/// generated from the readable specifiers alone would silently take the wrong parameters.
-private func checkForUnreadableSpecifiers(in text: String, parsed: [Range<String.Index>]) throws {
+/// Looks at every `%` the specifier pattern did not accept.
+///
+/// It is plain text when a space, punctuation or the end of the text follows it ("50% off", "Save 20%!"). The
+/// first such `%` is returned with a few characters around it, as a quoted excerpt: it is harmless in a key
+/// without arguments and has to be refused in one with arguments, which only the caller can tell.
+///
+/// When a letter, digit or specifier character follows, it is a specifier the generator can't read, such as
+/// `%1$1$ld`, and this throws. Foundation reads such a sequence in its own way, so a member generated from the
+/// readable specifiers alone would silently take the wrong parameters.
+private func firstLonePercent(in text: String, parsed: [Range<String.Index>]) throws -> String? {
+    var lonePercent: String?
     for index in text.indices where text[index] == "%" && !parsed.contains(where: { $0.contains(index) }) {
         let next = text.index(after: index)
         guard next < text.endIndex, text[next].isLetter || text[next].isNumber || "$.-+#".contains(text[next])
-        else { continue }
+        else {
+            lonePercent = lonePercent ?? excerpt(of: text, around: index)
+            continue
+        }
         var sequence = String(
             text[index...].prefix(while: { $0.isASCII && ($0.isLetter || $0.isNumber || "%$.-+#@".contains($0)) }).prefix(12))
         while let last = sequence.last, ".-+#$".contains(last) { sequence.removeLast() }
         throw UnsupportedKey(reason: "\(sequence) can't be read as a format specifier")
     }
+    return lonePercent
+}
+
+/// The text around `index` as a quoted literal, cut to ten characters on each side: `"A 3% fee appli…"`.
+private func excerpt(of text: String, around index: String.Index) -> String {
+    let start = text.index(index, offsetBy: -10, limitedBy: text.startIndex) ?? text.startIndex
+    let end = text.index(index, offsetBy: 11, limitedBy: text.endIndex) ?? text.endIndex
+    return literal((start > text.startIndex ? "…" : "") + text[start..<end] + (end < text.endIndex ? "…" : ""))
 }
 
 /// Integer specifiers map to `Int` / `UInt` whatever their length modifier. `%d` is very common in
