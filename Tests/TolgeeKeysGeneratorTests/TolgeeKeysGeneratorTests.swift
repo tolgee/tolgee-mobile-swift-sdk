@@ -97,6 +97,24 @@ struct TolgeeKeysGeneratorTests {
     #expect(result.code.contains("static func `tapHint`(_ arg1: String) -> TolgeeKey {"))
   }
 
+  @Test func parametersComeFromWidthVariations() throws {
+    let result = try generate(
+      strings: #"""
+        "greeting" : { "localizations" : { "en" : { "variations" : { "width" : {
+          "20" : \#(unit("Hi")),
+          "50" : \#(unit("Hi %@, %lld new"))
+        } } } } },
+        "tap_hint" : { "localizations" : { "en" : { "variations" : { "device" : {
+          "iphone" : { "variations" : { "width" : { "20" : \#(unit("Tap")), "50" : \#(unit("Tap %@")) } } },
+          "other" : \#(unit("Click here"))
+        } } } } }
+        """#)
+    #expect(result.code.contains("static func `greeting`(_ arg1: String, _ arg2: Int) -> TolgeeKey {"))
+    // A width variation nested in a device variation is read too.
+    #expect(result.code.contains("static func `tapHint`(_ arg1: String) -> TolgeeKey {"))
+    #expect(result.warnings.isEmpty)
+  }
+
   @Test func conflictingParameterTypesSkipTheKey() throws {
     let result = try generate(
       strings: #""count" : { "localizations" : { "en" : \#(unit("%lld items")), "cs" : \#(unit("%@ položek")) } }"#)

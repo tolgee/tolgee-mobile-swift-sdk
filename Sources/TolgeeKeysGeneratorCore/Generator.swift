@@ -46,6 +46,9 @@ private struct Catalog: Decodable {
     struct Variations: Decodable {
         let plural: [String: Localization]?
         let device: [String: Localization]?
+        /// Texts for different presentation widths, keyed by the width ("20", "50"). Catalogs migrated from a
+        /// `.stringsdict` with `NSStringVariableWidthRuleType` have them.
+        let width: [String: Localization]?
     }
 
     struct Substitution: Decodable {
@@ -73,8 +76,8 @@ private let optOut = "set \"generatesSymbol\" : false on it in the catalog"
 
 /// Generates a `TolgeeKey` member for every key in a String Catalog.
 ///
-/// Parameter types come from the format specifiers of all texts of the key (every language, plural form and
-/// device variation). A key without any localization uses the key as its text.
+/// Parameter types come from the format specifiers of all texts of the key (every language, plural form, device
+/// variation and width variation). A key without any localization uses the key as its text.
 ///
 /// Generation fails where Xcode's own symbol generator fails: a key that can't be named at all, or keys that would
 /// all get the same member. Every such key is collected and thrown together in one `GeneratorError`, so one run
@@ -229,7 +232,8 @@ private func texts(
 ) -> [(String, [String: Catalog.Substitution])] {
     let substitutions = inherited.merging(localization.substitutions ?? [:]) { $1 }
     var result = localization.stringUnit?.value.map { [($0, substitutions)] } ?? []
-    for variation in [localization.variations?.plural, localization.variations?.device] {
+    let variations = localization.variations
+    for variation in [variations?.plural, variations?.device, variations?.width] {
         for nested in (variation ?? [:]).values {
             result += texts(of: nested, substitutions: substitutions)
         }
