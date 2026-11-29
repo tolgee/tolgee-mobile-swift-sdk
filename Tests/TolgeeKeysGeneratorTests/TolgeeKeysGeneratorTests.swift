@@ -246,35 +246,86 @@ struct TolgeeKeysGeneratorTests {
     #expect(identifier(for: "'quoted'") == "quoted")
   }
 
-  @Test func collidingNamesStopGeneration() throws {
+  /// A key added by hand in the catalog editor, the only kind Xcode's own symbol generator looks at.
+  let manual = #"{ "extractionState" : "manual" }"#
+
+  @Test func collidingManualKeysStopGeneration() throws {
     #expect(
-      problems(#""home.title" : {}, "home_title" : {}, "other" : {}"#) == [
+      problems(#""home.title" : \#(manual), "home_title" : \#(manual), "other" : \#(manual)"#) == [
         "Keys \"home.title\", \"home_title\" would all generate `homeTitle`. Rename all but one of them, or "
           + "set \"generatesSymbol\" : false on the ones that need no member."
       ])
   }
 
-  @Test func keysWithoutLettersOrDigitsStopGeneration() throws {
+  @Test func manualKeysWithoutLettersOrDigitsStopGeneration() throws {
     #expect(
-      problems(#""!!!" : {}, "ok" : {}"#) == [
+      problems(#""!!!" : \#(manual), "ok" : {}"#) == [
         "Key \"!!!\" has no letters or digits to name a member by. Rename it, or set \"generatesSymbol\" : false on it in the catalog."
       ])
   }
 
   @Test func everyProblemIsReportedInOneRun() throws {
-    let problems = problems(#""!!!" : {}, "???" : {}, "home.title" : {}, "home_title" : {}"#) ?? []
+    let problems = problems(
+      #""!!!" : \#(manual), "???" : \#(manual), "home.title" : \#(manual), "home_title" : \#(manual)"#) ?? []
     #expect(problems.count == 3)
     #expect(problems.contains { $0.hasPrefix("Key \"!!!\"") })
     #expect(problems.contains { $0.hasPrefix("Key \"???\"") })
     #expect(problems.contains { $0.hasPrefix("Keys \"home.title\", \"home_title\"") })
   }
 
+  /// Xcode's generator ignores the keys it extracted from code, so problems in those never stop the build.
+  /// A sentence-style catalog commonly has "OK" next to "Ok", and `Text("\(name)")` extracts the key "%@".
+  @Test func collidingExtractedKeysAreSkipped() throws {
+    let result = try generate(strings: #""OK" : {}, "Ok" : {}, "Cancel" : {}, "Cancel." : {}, "welcome" : {}"#)
+    #expect(!result.code.contains("`ok`"))
+    #expect(!result.code.contains("`cancel`"))
+    #expect(result.code.contains("static var `welcome`: TolgeeKey {"))
+    #expect(
+      result.warnings == [
+        "Key \"Cancel\" skipped: it would generate `cancel`, the same member as \"Cancel.\".",
+        "Key \"Cancel.\" skipped: it would generate `cancel`, the same member as \"Cancel\".",
+        "Key \"OK\" skipped: it would generate `ok`, the same member as \"Ok\".",
+        "Key \"Ok\" skipped: it would generate `ok`, the same member as \"OK\".",
+      ])
+  }
+
+  @Test func manualKeyKeepsItsMemberOverAnExtractedOne() throws {
+    let result = try generate(strings: #""home.title" : \#(manual), "home_title" : {}, "Home title" : {}"#)
+    #expect(result.code.contains("/// Key \"home.title\"\n    static var `homeTitle`: TolgeeKey {"))
+    #expect(!result.code.contains("\"home_title\""))
+    #expect(!result.code.contains("\"Home title\""))
+    #expect(
+      result.warnings == [
+        "Key \"Home title\" skipped: it would generate `homeTitle`, which the manually added \"home.title\" keeps.",
+        "Key \"home_title\" skipped: it would generate `homeTitle`, which the manually added \"home.title\" keeps.",
+      ])
+  }
+
+  @Test func manualKeysCollideEvenNextToAnExtractedOne() throws {
+    #expect(
+      problems(#""home.title" : \#(manual), "home_title" : \#(manual), "Home title" : {}"#) == [
+        "Keys \"home.title\", \"home_title\" would all generate `homeTitle`. Rename all but one of them, or "
+          + "set \"generatesSymbol\" : false on the ones that need no member."
+      ])
+  }
+
+  @Test func extractedKeysWithoutLettersOrDigitsAreSkipped() throws {
+    let result = try generate(strings: #""%@" : {}, "%lld" : {}, "!!!" : {}, "welcome" : {}"#)
+    #expect(result.code.contains("static var `welcome`: TolgeeKey {"))
+    #expect(
+      result.warnings == [
+        "Key \"!!!\" skipped: it has no letters or digits to name a member by.",
+        "Key \"%@\" skipped: it has no letters or digits to name a member by.",
+        "Key \"%lld\" skipped: it has no letters or digits to name a member by.",
+      ])
+  }
+
   @Test func generatesSymbolFalseExcludesTheKey() throws {
     let result = try generate(
       strings: #"""
-        "home.title" : { "generatesSymbol" : false },
-        "home_title" : {},
-        "!!!" : { "generatesSymbol" : false },
+        "home.title" : { "extractionState" : "manual", "generatesSymbol" : false },
+        "home_title" : \#(manual),
+        "!!!" : { "extractionState" : "manual", "generatesSymbol" : false },
         "c_string" : { "generatesSymbol" : false, "localizations" : { "en" : \#(unit("Hi %s")) } },
         "kept" : { "generatesSymbol" : true }
         """#)

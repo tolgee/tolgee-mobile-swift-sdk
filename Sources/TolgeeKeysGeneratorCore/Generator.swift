@@ -31,6 +31,12 @@ private struct Catalog: Decodable {
         /// Xcode's per-string opt-out of symbol generation (`"generatesSymbol" : false`). The same switch
         /// excludes the key here, so one edit in the catalog editor settles a key for both generators.
         let generatesSymbol: Bool?
+        /// `"manual"` for a key added by hand in the catalog editor. A key Xcode extracted from code has
+        /// another value or none.
+        let extractionState: String?
+
+        /// Added by hand, which is the only kind of key Xcode's own symbol generator looks at.
+        var isManual: Bool { extractionState == "manual" }
     }
 
     struct Localization: Decodable {
@@ -79,12 +85,17 @@ private let optOut = "set \"generatesSymbol\" : false on it in the catalog"
 /// Parameter types come from the format specifiers of all texts of the key (every language, plural form, device
 /// variation and width variation). A key without any localization uses the key as its text.
 ///
-/// Generation fails where Xcode's own symbol generator fails: a key that can't be named at all, or keys that would
-/// all get the same member. Every such key is collected and thrown together in one `GeneratorError`, so one run
-/// shows them all. A key with `"generatesSymbol" : false` is excluded, silently, as Xcode excludes it. Keys that
-/// can't get a safe member because of their format specifiers are skipped and reported in `warnings`. Keys the CDN
-/// can't serve, those with more than one plural argument, are skipped and reported in `notes`, and listed in a
-/// comment at the end of the generated code.
+/// Generation fails where Xcode's own symbol generator fails, and only there: a manually added key that can't be
+/// named at all, or manually added keys that would all get the same member. Every such key is collected and
+/// thrown together in one `GeneratorError`, so one run shows them all. Xcode's generator ignores the keys it
+/// extracted from code, so the same problems in those never stop the build: an extracted key that can't be named
+/// or that shares its member with another key is skipped and reported in `warnings`, and a manually added key
+/// keeps the member over an extracted one.
+///
+/// A key with `"generatesSymbol" : false` is excluded, silently, as Xcode excludes it. Keys that can't get a safe
+/// member because of their format specifiers are skipped and reported in `warnings`. Keys the CDN can't serve,
+/// those with more than one plural argument, are skipped and reported in `notes`, and listed in a comment at the
+/// end of the generated code.
 ///
 /// Keys of a table other than `Localizable` are nested in an enum named after the table. A table Swift can't
 /// name a nested type by (`Type`, `Protocol`, `Self`, `Any`) gets `Table` appended: `TypeTable`.
@@ -95,12 +106,17 @@ public func generateKeys(catalog data: Data, table: String) throws -> GeneratedK
     var errors: [String] = []
     var warnings: [String] = []
     var notes: [String] = []
-    var members: [(key: String, name: String, types: [String], code: String)] = []
+    var members: [(key: String, name: String, types: [String], manual: Bool, code: String)] = []
 
     for (key, entry) in catalog.strings.sorted(by: { $0.key < $1.key }) where entry.generatesSymbol != false {
         let name = identifier(for: key)
         guard !name.isEmpty else {
-            errors.append("Key \(literal(key)) has no letters or digits to name a member by. Rename it, or \(optOut).")
+            if entry.isManual {
+                errors.append("Key \(literal(key)) has no letters or digits to name a member by. Rename it, or \(optOut).")
+            } else {
+                // `Text("\(name)")` makes Xcode extract the key "%@". Nothing is wrong with such a catalog.
+                warnings.append("Key \(literal(key)) skipped: it has no letters or digits to name a member by.")
+            }
             continue
         }
         let types: [String]
@@ -136,18 +152,37 @@ public func generateKeys(catalog data: Data, table: String) throws -> GeneratedK
             member += "\(indent)    \(arguments), arguments: [\(names.joined(separator: ", "))], bundle: tolgeeKeysBundle)\n"
             member += "\(indent)}\n"
         }
-        members.append((key, name, types, member))
+        members.append((key, name, types, entry.isManual, member))
     }
 
+    // Keys that would get the same member. Between manually added keys that is an error, as it is for Xcode's
+    // generator. Xcode never looks at extracted keys, so one of those in a collision is skipped instead: a
+    // sentence-style catalog commonly has both "OK" and "Ok", or "Cancel" and "Cancel.".
+    var skipped: Set<String> = []
     let overloads = Dictionary(grouping: members) { "\($0.name)(\($0.types.joined(separator: ",")))" }
     for (_, group) in overloads.sorted(by: { $0.key < $1.key }) where group.count > 1 {
-        let keys = group.map { literal($0.key) }.joined(separator: ", ")
-        errors.append(
-            "Keys \(keys) would all generate `\(group[0].name)`. Rename all but one of them, or "
-                + "set \"generatesSymbol\" : false on the ones that need no member.")
+        let manual = group.filter(\.manual)
+        if manual.count > 1 {
+            let keys = manual.map { literal($0.key) }.joined(separator: ", ")
+            errors.append(
+                "Keys \(keys) would all generate `\(group[0].name)`. Rename all but one of them, or "
+                    + "set \"generatesSymbol\" : false on the ones that need no member.")
+            continue
+        }
+        for member in group where !member.manual {
+            let reason: String
+            if let kept = manual.first {
+                reason = "which the manually added \(literal(kept.key)) keeps"
+            } else {
+                let others = group.filter { $0.key != member.key }.map { literal($0.key) }.joined(separator: ", ")
+                reason = "the same member as \(others)"
+            }
+            warnings.append("Key \(literal(member.key)) skipped: it would generate `\(member.name)`, \(reason).")
+            skipped.insert(member.key)
+        }
     }
     guard errors.isEmpty else { throw GeneratorError(errors) }
-    let code = members.map(\.code).joined(separator: "\n")
+    let code = members.filter { !skipped.contains($0.key) }.map(\.code).joined(separator: "\n")
 
     var body = code
     if nested {
