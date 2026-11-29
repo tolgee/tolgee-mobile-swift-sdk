@@ -228,7 +228,9 @@ public func generateKeys(catalog data: Data, table: String) throws -> GeneratedK
 }
 
 private func parameters(of entry: Catalog.Entry, key: String, sourceLanguage: String) throws -> [String] {
-    var allTexts = (entry.localizations ?? [:]).values.flatMap { texts(of: $0, substitutions: [:]) }
+    // In the order of the languages, so a key with several problems is reported for the same one in every build.
+    var allTexts = (entry.localizations ?? [:]).sorted(by: { $0.key < $1.key })
+        .flatMap { texts(of: $0.value, substitutions: [:]) }
     if entry.localizations?[sourceLanguage] == nil {
         allTexts.append((key, [:]))
     }
@@ -269,7 +271,7 @@ private func texts(
     var result = localization.stringUnit?.value.map { [($0, substitutions)] } ?? []
     let variations = localization.variations
     for variation in [variations?.plural, variations?.device, variations?.width] {
-        for nested in (variation ?? [:]).values {
+        for (_, nested) in (variation ?? [:]).sorted(by: { $0.key < $1.key }) {
             result += texts(of: nested, substitutions: substitutions)
         }
     }
@@ -362,18 +364,21 @@ private func parameters(
 
 /// Looks at every `%` the specifier pattern did not accept.
 ///
-/// It is plain text when a space, punctuation or the end of the text follows it ("50% off", "Save 20%!"). The
-/// first such `%` is returned with a few characters around it, as a quoted excerpt: it is harmless in a key
-/// without arguments and has to be refused in one with arguments, which only the caller can tell.
+/// It is plain text when a space, punctuation, a character outside ASCII or the end of the text follows it
+/// ("50% off", "Save 20%!", "50%オフ"), and when it stands in front of a number, the way Turkish writes a
+/// percentage ("%50 indirim"). The first such
+/// `%` is returned with a few characters around it, as a quoted excerpt: it is harmless in a key without
+/// arguments and has to be refused in one with arguments, which only the caller can tell.
 ///
-/// When a letter, digit or specifier character follows, it is a specifier the generator can't read, such as
-/// `%1$1$ld`, and this throws. Foundation reads such a sequence in its own way, so a member generated from the
-/// readable specifiers alone would silently take the wrong parameters.
+/// When a letter, another digit sequence or a specifier character follows, it is a specifier the generator
+/// can't read, such as `%1$1$ld`, and this throws. Foundation reads such a sequence in its own way, so a
+/// member generated from the readable specifiers alone would silently take the wrong parameters.
 private func firstLonePercent(in text: String, parsed: [Range<String.Index>]) throws -> String? {
     var lonePercent: String?
     for index in text.indices where text[index] == "%" && !parsed.contains(where: { $0.contains(index) }) {
         let next = text.index(after: index)
-        guard next < text.endIndex, text[next].isLetter || text[next].isNumber || "$.-+#".contains(text[next])
+        guard next < text.endIndex, text[next].isASCII,
+            text[next].isLetter || text[next].isNumber || "$.-+#".contains(text[next]), !isPercentage(text[next...])
         else {
             lonePercent = lonePercent ?? excerpt(of: text, around: index)
             continue
@@ -384,6 +389,20 @@ private func firstLonePercent(in text: String, parsed: [Range<String.Index>]) th
         throw UnsupportedKey(reason: "\(sequence) can't be read as a format specifier")
     }
     return lonePercent
+}
+
+/// Whether the text after a `%` is the number of a percentage written sign first: digits, with an optional
+/// decimal part, followed by the end of the text, a space or punctuation ("50 indirim", "12,5'ten fazla",
+/// "50."). `1$1$ld` and `50k` are not: a `$` or a letter right after the digits belongs to a specifier.
+private func isPercentage(_ rest: Substring) -> Bool {
+    let digits = rest.prefix(while: \.isNumber)
+    guard !digits.isEmpty else { return false }
+    var rest = rest.dropFirst(digits.count)
+    if let separator = rest.first, ".,".contains(separator), rest.dropFirst().first?.isNumber == true {
+        rest = rest.dropFirst().drop(while: \.isNumber)
+    }
+    guard let following = rest.first else { return true }
+    return !following.isLetter && !following.isNumber && !"$@#*".contains(following)
 }
 
 /// The text around `index` as a quoted literal, cut to ten characters on each side: `"A 3% fee appli…"`.

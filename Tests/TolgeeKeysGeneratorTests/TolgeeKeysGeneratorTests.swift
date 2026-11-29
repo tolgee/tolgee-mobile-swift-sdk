@@ -198,6 +198,39 @@ struct TolgeeKeysGeneratorTests {
     #expect(result.warnings.contains { $0.hasPrefix("Key \"other_language\" skipped: the % in \"Sleva 50% pro všech…\"") })
   }
 
+  /// Turkish writes a percentage sign first, and Japanese puts no space after the sign. Without arguments the
+  /// text is shown as written, so the key keeps its member; with arguments the sign has to be escaped like any
+  /// other lone `%`.
+  @Test func percentSignInFrontOfANumberIsNotAParameter() throws {
+    let result = try generate(
+      strings: #"""
+        "half_off" : { "localizations" : { "en" : \#(unit("50% off")), "ja" : \#(unit("50%オフ")), "tr" : \#(unit("%50 indirim")) } },
+        "sentence" : \#(text("Fiyatlar %12,5 arttı, %50'den az. Hedef: %100.")),
+        "range" : \#(text("%20-30 arası")),
+        "with_argument" : { "localizations" : { "en" : \#(unit("%@ is 50%% off")), "tr" : \#(unit("%@ için %50 indirim")) } },
+        "escaped" : { "localizations" : { "en" : \#(unit("%@ is 50%% off")), "tr" : \#(unit("%@ için %%50 indirim")) } }
+        """#)
+    #expect(result.code.contains("static var `halfOff`: TolgeeKey {"))
+    #expect(result.code.contains("static var `sentence`: TolgeeKey {"))
+    #expect(result.code.contains("static var `range`: TolgeeKey {"))
+    #expect(!result.code.contains("`withArgument`"))
+    #expect(result.code.contains("static func `escaped`(_ arg1: String) -> TolgeeKey {"))
+    #expect(
+      result.warnings == [
+        "Key \"with_argument\" skipped: the % in \"%@ için %50 indirim\" has to be written %%, because a text with "
+          + "arguments reads a lone % as a format specifier."
+      ])
+  }
+
+  /// A `$` or a letter right after the digits belongs to a specifier, however it is written.
+  @Test func numbersThatBelongToASpecifierAreNotPercentages() throws {
+    let result = try generate(
+      strings: #""position" : \#(text("%1$1$ld/%2$2$ld")), "letter" : \#(text("%50k indirim")), "dangling" : \#(text("%1$ items"))"#)
+    #expect(!result.code.contains("static"))
+    #expect(result.warnings.count == 3)
+    #expect(result.warnings.contains("Key \"position\" skipped: %1$1$ld can't be read as a format specifier."))
+  }
+
   @Test func unreadableSpecifiersSkipTheKey() throws {
     let result = try generate(
       strings: #""step" : \#(text("Step %1$1$ld of %2$2$ld")), "letter" : \#(text("%y items")), "ok" : \#(text("%1$@ of %2$@"))"#)
