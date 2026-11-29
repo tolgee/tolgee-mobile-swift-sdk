@@ -66,6 +66,7 @@
 			buildRules = (
 			);
 			dependencies = (
+				EF7C5A102ECB1D4A00A1B201 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				EFD675B22E4A8A590098B637 /* TolgeeSwiftUIExample */,
@@ -135,6 +136,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		EF7C5A102ECB1D4A00A1B201 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			productRef = EF7C5A112ECB1D4A00A1B201 /* TolgeeKeysPlugin */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		EFD675B92E4A8A5A0098B637 /* Debug */ = {
@@ -350,6 +358,10 @@
 		EFCECECE2E53D41F0055E7F3 /* Tolgee */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = Tolgee;
+		};
+		EF7C5A112ECB1D4A00A1B201 /* TolgeeKeysPlugin */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = "plugin:TolgeeKeysPlugin";
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

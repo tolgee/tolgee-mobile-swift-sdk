@@ -85,8 +85,10 @@ class ViewController: UIViewController {
     }
 
     private func updateLabels() {
-        // Use the SDK directly
-        label.text = Tolgee.shared.translate("My name is %@ and I have %lld apples", "John", 3)
+        // Use the SDK directly. `.myNameIsAndIHaveApples` is generated from Localizable.xcstrings by
+        // TolgeeKeysPlugin; the string key works as well:
+        // Tolgee.shared.translate("My name is %@ and I have %lld apples", "John", 3)
+        label.text = Tolgee.shared.translate(.myNameIsAndIHaveApples("John", 3))
         // Or use NSLocalizedString with swizzling enabled
         label2.text = String(format: NSLocalizedString("My name is %@", comment: ""), "John")
         languageSwitcherLabel.text = NSLocalizedString("Language switcher:", comment: "")

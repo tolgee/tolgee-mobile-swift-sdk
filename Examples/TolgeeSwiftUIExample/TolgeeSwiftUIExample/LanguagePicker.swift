@@ -26,7 +26,7 @@ struct LanguagePicker: View {
     
     var body: some View {
         Picker("Language", selection: $selectedOption) {
-            TolgeeText("System Default")
+            TolgeeText(.systemDefault)
                 .tag(LanguageOption.system)
             
             ForEach(availableLanguages, id: \.self) { languageCode in

@@ -20,7 +20,9 @@ struct ContentView: View {
         VStack(spacing: 20) {
             
             HStack {
-                TolgeeText("Language switcher:")
+                // `.languageSwitcher` is generated from Localizable.xcstrings by TolgeeKeysPlugin,
+                // so a typo in a key or a wrong argument fails the build.
+                TolgeeText(.languageSwitcher)
                 LanguagePicker(onLanguageChange: { language in
                     Task {
                         if let language {
@@ -38,11 +40,14 @@ struct ContentView: View {
             Divider()
             
             // Use TolgeeText instead of Text for convenience
-            TolgeeText("My name is %@ and I have %lld apples", "John", 3)
+            TolgeeText(.myNameIsAndIHaveApples("John", 3))
             
             // Use the SDK directly
             // note: the locale param is only used for SwiftUI preview purposes
-            Text(Tolgee.shared.translate("My name is %@ and I have %lld apples", "John", 3, locale: locale))
+            Text(Tolgee.shared.translate(.myNameIsAndIHaveApples("John", 3), locale: locale))
+
+            // String keys keep working next to the generated ones:
+            // TolgeeText("My name is %@ and I have %lld apples", "John", 3)
         }
         .padding()
     }
