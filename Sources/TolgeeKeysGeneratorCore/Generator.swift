@@ -66,6 +66,11 @@ private struct UnservableKey: Error {
 
 private let reservedNames: Set = ["key", "table", "arguments", "bundle"]
 
+/// Names Swift doesn't accept for a nested type. `Type` and `Protocol` are metatype syntax (`TolgeeKey.Type`)
+/// and stay unusable even in backticks; `Self` and `Any` are keywords. A table with such a name is nested
+/// under the name with `Table` appended, so its keys still get members.
+private let reservedTypeNames: Set = ["Type", "Protocol", "Self", "Any"]
+
 private let optOut = "set \"generatesSymbol\" : false on it in the catalog"
 
 /// Generates a `TolgeeKey` member for every key in a String Catalog.
@@ -79,6 +84,9 @@ private let optOut = "set \"generatesSymbol\" : false on it in the catalog"
 /// can't get a safe member because of their format specifiers are skipped and reported in `warnings`. Keys the CDN
 /// can't serve, those with more than one plural argument, are skipped and reported in `notes`, and listed in a
 /// comment at the end of the generated code.
+///
+/// Keys of a table other than `Localizable` are nested in an enum named after the table. A table Swift can't
+/// name a nested type by (`Type`, `Protocol`, `Self`, `Any`) gets `Table` appended: `TypeTable`.
 public func generateKeys(catalog data: Data, table: String) throws -> GeneratedKeys {
     let catalog = try JSONDecoder().decode(Catalog.self, from: data)
     let nested = table != "Localizable"
@@ -151,7 +159,13 @@ public func generateKeys(catalog data: Data, table: String) throws -> GeneratedK
             throw GeneratorError(["\(table).xcstrings: the table name can't be turned into a Swift name."])
         }
         if typeName.first != "_" { typeName = typeName.prefix(1).uppercased() + typeName.dropFirst() }
-        body = "    enum \(typeName) {\n\(code)    }\n"
+        var documentation = ""
+        if reservedTypeNames.contains(typeName) {
+            documentation = "    /// Keys of the \(literal(table)) table. Swift can't nest a type named `\(typeName)`, "
+                + "so it is `\(typeName)Table` here.\n"
+            typeName += "Table"
+        }
+        body = "\(documentation)    enum \(typeName) {\n\(code)    }\n"
     }
 
     var footer = ""

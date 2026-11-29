@@ -286,6 +286,20 @@ struct TolgeeKeysGeneratorTests {
     #expect(code.contains("TolgeeKey(\"home.send_money\", table: \"Payments\", bundle: tolgeeKeysBundle)"))
   }
 
+  @Test func tablesSwiftCantNameATypeByGetASuffix() throws {
+    // `enum Type` and `enum Protocol` clash with metatype syntax, `Self` and `Any` are keywords.
+    for (table, typeName) in [
+      ("Type", "TypeTable"), ("Protocol", "ProtocolTable"), ("Self", "SelfTable"), ("any", "AnyTable"),
+    ] {
+      let code = try generate(table: table)
+      #expect(code.contains("    enum \(typeName) {\n"))
+      #expect(code.contains("    /// Keys of the \"\(table)\" table."))
+      // The key is still looked up in the table as the catalog names it.
+      #expect(code.contains("TolgeeKey(\"home.send_money\", table: \"\(table)\", bundle: tolgeeKeysBundle)"))
+    }
+    #expect(!(try generate(table: "Types")).contains("TypesTable"))
+  }
+
   @Test func generatedCodeUsesTheCatalogBundle() throws {
     let code = try generate()
     #expect(code.contains("private let tolgeeKeysBundle = Bundle.module"))

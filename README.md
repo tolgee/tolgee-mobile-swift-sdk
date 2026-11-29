@@ -163,6 +163,8 @@ Keys from other tables than `Localizable` (for example Tolgee namespaces) are ne
 TolgeeText(.Payments.confirm)
 ```
 
+Swift can't nest a type named `Type`, `Protocol`, `Self` or `Any`, so a table with one of those names gets `Table` appended: keys of `Type.xcstrings` are under `.TypeTable`.
+
 Parameter types come from the format specifiers of all texts of the key (every language, plural form and device variation): `%@` is `String`, `%d` and `%lld` are `Int`, `%u` and `%lu` are `UInt`, `%f` is `Double`. Key names are converted to camel case (`home.send_money` becomes `homeSendMoney`). Each key remembers the bundle of its String Catalog, so keys from a Swift package or framework work without passing `bundle:`. Typed keys behave exactly like string keys, including plurals and over-the-air updates.
 
 Generation fails where Xcode's own symbol generator fails, with a build error that names every offending key in one run: keys that would all get the same member (`home.title` and `home_title`) and keys with no letters or digits. Rename them, or set `"generatesSymbol" : false` on the ones that need no member. That key in the catalog JSON is Xcode's own per-string opt-out, so one edit in the catalog editor settles the key for both generators. Keys that can't get a safe member because of their format specifiers are skipped with a build warning that names the key and the reason: a `%s` specifier, or a sequence that looks like a specifier but can't be read, such as `%1$1$ld`. String keys keep working for them. `InfoPlist.xcstrings` and `AppShortcuts.xcstrings` are not processed.
