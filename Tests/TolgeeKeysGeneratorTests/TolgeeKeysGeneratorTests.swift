@@ -220,10 +220,10 @@ struct TolgeeKeysGeneratorTests {
   }
 
   @Test func everyProblemIsReportedInOneRun() throws {
-    let problems = problems(#""!!!" : {}, "home.title" : {}, "home_title" : {}, "key" : {}"#) ?? []
+    let problems = problems(#""!!!" : {}, "???" : {}, "home.title" : {}, "home_title" : {}"#) ?? []
     #expect(problems.count == 3)
     #expect(problems.contains { $0.hasPrefix("Key \"!!!\"") })
-    #expect(problems.contains { $0.hasPrefix("Key \"key\"") })
+    #expect(problems.contains { $0.hasPrefix("Key \"???\"") })
     #expect(problems.contains { $0.hasPrefix("Keys \"home.title\", \"home_title\"") })
   }
 
@@ -262,13 +262,17 @@ struct TolgeeKeysGeneratorTests {
     #expect(result.warnings.isEmpty)
   }
 
-  @Test func namesOfTolgeeKeyPropertiesStopGeneration() throws {
-    let problems = problems(#""Key" : {}, "table" : {}, "arguments" : {}, "bundle" : {}"#) ?? []
-    #expect(problems.count == 4)
-    #expect(
-      problems.contains(
-        "Key \"Key\" would generate `key`, which TolgeeKey already has. Rename it, or set \"generatesSymbol\" : false on it in the catalog."
-      ))
+  /// `TolgeeKey` stores a `key`, `table`, `arguments` and `bundle`. Swift keeps static members apart from
+  /// instance properties, so keys with those names get members like any other key.
+  @Test func namesOfTolgeeKeyPropertiesAreOrdinaryKeys() throws {
+    let result = try generate(
+      strings: #""Key" : {}, "table" : {}, "arguments" : {}, "Bundle" : {}, "Bundle of %lld" : {}"#)
+    #expect(result.code.contains("static var `key`: TolgeeKey {"))
+    #expect(result.code.contains("static var `table`: TolgeeKey {"))
+    #expect(result.code.contains("static var `arguments`: TolgeeKey {"))
+    #expect(result.code.contains("static var `bundle`: TolgeeKey {"))
+    #expect(result.code.contains("static func `bundleOf`(_ arg1: Int) -> TolgeeKey {"))
+    #expect(result.warnings.isEmpty)
   }
 
   @Test func keysAndCommentsAreEscaped() throws {

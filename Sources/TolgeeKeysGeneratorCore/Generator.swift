@@ -64,8 +64,6 @@ private struct UnservableKey: Error {
     let reason: String
 }
 
-private let reservedNames: Set = ["key", "table", "arguments", "bundle"]
-
 /// Names Swift doesn't accept for a nested type. `Type` and `Protocol` are metatype syntax (`TolgeeKey.Type`)
 /// and stay unusable even in backticks; `Self` and `Any` are keywords. A table with such a name is nested
 /// under the name with `Table` appended, so its keys still get members.
@@ -100,10 +98,6 @@ public func generateKeys(catalog data: Data, table: String) throws -> GeneratedK
         let name = identifier(for: key)
         guard !name.isEmpty else {
             errors.append("Key \(literal(key)) has no letters or digits to name a member by. Rename it, or \(optOut).")
-            continue
-        }
-        guard !reservedNames.contains(name) else {
-            errors.append("Key \(literal(key)) would generate `\(name)`, which TolgeeKey already has. Rename it, or \(optOut).")
             continue
         }
         let types: [String]
