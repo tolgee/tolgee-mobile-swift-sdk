@@ -77,10 +77,15 @@ jobs:
     # Xcode, so this run is the one that checks the generated typed keys return
     # the catalog's strings. The step fails if the test did not run and pass,
     # so a skip can't hide here.
+    #
+    # Only the suite that holds the test is selected. xcodebuild runs tests in
+    # parallel, and FileCacheTests and MockCacheTests share a real cache folder,
+    # so the whole target fails here now and then. `swift test` above covers
+    # them with --no-parallel.
     - name: Run the typed-keys test through Xcode's build system
       run: |
         xcodebuild test -scheme Tolgee-Package -destination 'platform=macOS' \
-          -only-testing:TolgeeTests -skipPackagePluginValidation \
+          -only-testing:TolgeeTests/TolgeeTestsEn -skipPackagePluginValidation \
           > xcodebuild-test.log 2>&1 || { tail -n 200 xcodebuild-test.log; exit 1; }
         grep -E "Test run with|testGeneratedTypedKeys|TEST SUCCEEDED" xcodebuild-test.log
         if ! grep -q "Test testGeneratedTypedKeys() passed" xcodebuild-test.log; then
