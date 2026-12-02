@@ -130,7 +130,7 @@ let nameAndAge = Tolgee.shared.translate("My name is %@ and I'm %lld years old",
 
 ### Typed Keys
 
-The `TolgeeKeysPlugin` build plugin generates a member for every key in your String Catalogs, so a typo in a key name or a wrong or missing argument fails the build.
+The `TolgeeKeysPlugin` build plugin generates a `TolgeeKey` member for every key in your String Catalogs, so a typo in a key or a wrong argument fails the build.
 
 ```swift
 TolgeeText(.welcomeTitle)
@@ -138,9 +138,7 @@ TolgeeText(.welcomeUser("John"))
 let itemCount = Tolgee.shared.translate(.itemsCount(5))
 ```
 
-The [SwiftUI](Examples/TolgeeSwiftUIExample) and [UIKit](Examples/TolgeeUIKitExample) example apps both use generated keys, with the plugin applied to an Xcode app target.
-
-Add the `TolgeeKeysPlugin` build plugin to your target. In Xcode: target → Build Phases → Run Build Tool Plug-ins. In a Swift package:
+Add the plugin to your target in Xcode under Build Phases → Run Build Tool Plug-ins, or in a Swift package:
 
 ```swift
 .target(
@@ -150,36 +148,13 @@ Add the `TolgeeKeysPlugin` build plugin to your target. In Xcode: target → Bui
 )
 ```
 
-Building an Xcode target with `xcodebuild` (CI, scripts) needs two things the Xcode UI takes care of. Pass `-skipPackagePluginValidation`, since a build tool plugin otherwise has to be enabled interactively in Xcode first. And pick the platform with `-destination` rather than `-sdk`: `-sdk iphonesimulator` also applies to the plugin's macOS host tool and fails with `Missing package product 'tolgee-mobile-swift-sdk_TolgeeKeysPlugin.TolgeeKeysPlugin'`.
-
-```sh
-xcodebuild -scheme MyApp -destination 'generic/platform=iOS Simulator' -skipPackagePluginValidation
-```
-
-If you wire the plugin into `project.pbxproj` with tooling rather than through the Build Phases UI: the plugin is an `XCSwiftPackageProductDependency` with `productName = "plugin:TolgeeKeysPlugin"`, referenced only from the `productRef` of a `PBXTargetDependency` in the target's `dependencies`. Listing it under the target's `packageProductDependencies` as well, where linked library products go, produces the same "Missing package product" error.
-
-In a Swift package, the catalog must also be compiled into the package's resource bundle, or every lookup, typed or not, returns the key. Xcode's build system does that on every Xcode that supports String Catalogs. `swift build` and `swift test` do it only when SwiftPM builds with Swift Build, its default build system from Xcode 27. SwiftPM's native build system copies the `.xcstrings` file into the bundle unprocessed (the build log says `Copying <Table>.xcstrings`), and that is what `swift build` and `swift test` do in Xcode 16 and Xcode 26.
-
-Keys from other tables than `Localizable` (for example Tolgee namespaces) are nested under the table name, so the same key can exist in more tables:
+Key names are converted to camel case (`home.send_money` becomes `homeSendMoney`), parameter types follow the format specifiers (`%@` is `String`, `%lld` is `Int`, `%f` is `Double`), and keys from tables other than `Localizable` are nested under the table name:
 
 ```swift
 TolgeeText(.Payments.confirm)
 ```
 
-Swift can't nest a type named `Type`, `Protocol`, `Self` or `Any`, so a table with one of those names gets `Table` appended: keys of `Type.xcstrings` are under `.TypeTable`.
-
-Parameter types come from the format specifiers of all texts of the key (every language, plural form, device variation and width variation): `%@` is `String`, `%d` and `%lld` are `Int`, `%u` and `%lu` are `UInt`, `%f` is `Double`. Key names are converted to camel case (`home.send_money` becomes `homeSendMoney`). Each key remembers the bundle of its String Catalog, so keys from a Swift package or framework work without passing `bundle:`. Typed keys behave exactly like string keys, including plurals and over-the-air updates.
-
-Generation fails where Xcode's own symbol generator fails, and only there. Xcode's generator looks at the keys you added by hand in the catalog editor (`"extractionState" : "manual"`), and for those the plugin stops the build with an error that names every offending key in one run: keys that would all get the same member (`home.title` and `home_title`) and keys with no letters or digits. Rename them, or set `"generatesSymbol" : false` on the ones that need no member. That key in the catalog JSON is Xcode's own per-string opt-out, so one edit in the catalog editor settles the key for both generators. Keys Xcode extracted from your code never stop the build. One that would share its member with another key (`OK` and `Ok`, `Cancel` and `Cancel.`) or that has no letters or digits (the `%@` of `Text("\(name)")`) is skipped with a build warning, and a key you added by hand keeps the member over an extracted one. Keys that can't get a safe member because of their format specifiers are skipped with a build warning that names the key and the reason: a `%s` specifier, a sequence that looks like a specifier but can't be read, such as `%1$1$ld`, or a lone `%` in a key that takes arguments (`A 3% fee applies to %@`), which has to be written `%%`. String keys keep working for them, though the last kind is displayed wrong either way until the catalog is fixed. In a key without arguments a percent sign is plain text wherever it stands, so `50% off`, the Turkish `%50 indirim` and the Japanese `50%オフ` all get a member. `InfoPlist.xcstrings` and `AppShortcuts.xcstrings` are not processed.
-
-> [!NOTE]
-> Since Xcode 26 every String Catalog also feeds Xcode's own symbol generator (`STRING_CATALOG_GENERATE_SYMBOLS`, on by default), which makes `LocalizedStringResource` members for the keys marked as manually added. With the plugin on the same target you get both sets of members. Set `STRING_CATALOG_GENERATE_SYMBOLS = NO` on targets that use the plugin if you only want the typed Tolgee keys.
-
-> [!NOTE]
-> Keys with more than one plural argument (several `%#@name@` substitutions in one string) get no member. The CDN delivers a single plural per key, so such a key would never update over the air, and a typed member would hide that behind a call that looks like every other one. The generator names these keys in the build log, as plain lines rather than warnings since there is nothing to fix, and in a comment at the end of the generated file. Use the string key; it is served from the app bundle.
-
-> [!IMPORTANT]
-> `translate(_:)` and `TolgeeText(_:)` now accept a `TolgeeKey` as well as a `String`. If your app declares its own `static let` String constants for keys and calls them with implicit member syntax, such as `translate(.homeTitle)`, a generated key with the same name makes that call ambiguous or resolves it to the typed key. Write the type out (`translate(String.homeTitle)`) or drop the constants in favour of the generated keys.
+Each key remembers the bundle of its String Catalog, so keys from Swift packages and frameworks need no `bundle:` argument. Typed keys behave exactly like string keys, including plurals and over-the-air updates. Keys that can't get a member, such as two keys with the same name or unsupported format specifiers, are reported during the build and keep working as string keys. Both [example apps](Examples) use typed keys.
 
 ### 🔧 SwiftUI Integration
 
