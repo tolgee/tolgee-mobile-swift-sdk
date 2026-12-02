@@ -167,7 +167,7 @@ import Tolgee
 
 struct ContentView: View {
     var body: some View {
-        TolgeeText("welcome_title")
+        TolgeeText(.welcomeTitle)
     }
 }
 
@@ -189,7 +189,7 @@ struct ContentView: View {
     @Environment(\.locale) var locale
     
     var body: some View {
-        Text(Tolgee.shared.translate("welcome_title", locale: locale))
+        Text(Tolgee.shared.translate(.welcomeTitle, locale: locale))
     }
 }
 
@@ -230,7 +230,7 @@ struct ContentView: View {
     
     var body: some View {
         VStack {
-            TolgeeText("My name is %@ and I have %lld apples", "John", 3)
+            TolgeeText(.myNameIsAndIHaveApples("John", 3))
         }
     }
 }
@@ -326,10 +326,14 @@ Tolgee.shared.initialize(
     namespaces: ["common", "auth", "profile", "settings"]
 )
 
-// Use translations from specific namespaces
-let commonGreeting = Tolgee.shared.translate("hello", table: "common")
+// Typed keys from common.xcstrings are nested under the table name
+let commonGreeting = Tolgee.shared.translate(.Common.hello)
 // or for SwiftUI
-TolgeeText("hello", table: "common")
+TolgeeText(.Common.hello)
+
+// With string keys, pass the table explicitly
+let greeting = Tolgee.shared.translate("hello", table: "common")
+TolgeeText("hello", tableName: "common")
 ```
 
 ### Custom Bundles
@@ -337,11 +341,15 @@ TolgeeText("hello", table: "common")
 You may have your strings resources stored in a dedicated XCFramework or a Swift Package.
 
 ```swift
-let bundle: Bundle = ... // access the bundle
-
-// Use the SDK directly
-let commonGreeting = Tolgee.shared.translate("hello", bundle: bundle)
+// Typed keys remember the bundle of their String Catalog,
+// so keys generated in a package or framework need no extra setup
+let greeting = Tolgee.shared.translate(.hello)
 // or for SwiftUI
+TolgeeText(.hello)
+
+// With string keys, pass the bundle explicitly
+let bundle: Bundle = ... // access the bundle
+let greetingFromBundle = Tolgee.shared.translate("hello", bundle: bundle)
 TolgeeText("hello", bundle: bundle)
 ```
 
@@ -378,9 +386,9 @@ for await logMessage in Tolgee.shared.onLogMessage() {
 Tolgee SDK is designed to be used synchronously on the main actor (except the `fetch` method). Access to the SDK from other actors generally has to be awaited.
 
 ```swift
-Task.deattached {
+Task.detached {
     // notice that the call has to be awaited outside of the main actor
-    let str = await Tolgee.shared.translate("key")
+    let str = await Tolgee.shared.translate(.appTitle)
 }
 ```
 
