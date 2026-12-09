@@ -41,7 +41,8 @@ public final class Tolgee {
         urlSession: URLSession(configuration: .default),
         cache: FileCache(),
         appVersionSignature: getAppVersionSignature(),
-        bundleForLanguageDetection: .main)
+        bundleForLanguageDetection: .main,
+        snapshotStore: .shared)
 
     // table - [key - TranslationEntry]
     private var translations: [String: [String: TranslationEntry]] = [:]
@@ -52,6 +53,18 @@ public final class Tolgee {
     private var namespaces: Set<String> = []
 
     private var customLocale: Locale? = nil
+
+    /// Thread-safe copy of the state `translate()` needs, read on any thread by the
+    /// swizzled `Bundle.localizedString(forKey:value:table:)`.
+    nonisolated let snapshotStore: TranslationSnapshotStore
+
+    /// Publish after all tables and the local fallback language for an update are ready.
+    private func publishSnapshot() {
+        snapshotStore.publish(
+            TranslationSnapshot(
+                translations: translations,
+                customLocalLanguage: language))
+    }
 
     /// The active locale used by the SDK.
     ///
@@ -122,8 +135,10 @@ public final class Tolgee {
     init(
         urlSession: URLSessionProtocol, cache: CacheProtocol,
         appVersionSignature: String?,
-        bundleForLanguageDetection: Bundle
+        bundleForLanguageDetection: Bundle,
+        snapshotStore: TranslationSnapshotStore = TranslationSnapshotStore()
     ) {
+        self.snapshotStore = snapshotStore
         self.appVersionSignature = appVersionSignature
         self.fetchCdnService = FetchCdnService(urlSession: urlSession)
         self.cache = cache
@@ -198,6 +213,7 @@ public final class Tolgee {
         loadMemoryCache()
 
         isInitialized = true
+        publishSnapshot()
         logger.debug("Tolgee initialized with language: \(language), namespaces: \(namespaces)")
     }
 
@@ -269,6 +285,7 @@ public final class Tolgee {
             }
 
             self.lastFetchDate = Date()
+            publishSnapshot()
 
             logger.debug(
                 "Successfully updated in-memory translations from CDN for language: \(languageBeingFetched)"
@@ -430,6 +447,8 @@ public final class Tolgee {
     ///
     /// - Throws: An error if the cache clearing operation fails.
     public func clearCaches() throws {
+        // The in-memory cache is cleared even if removing the files fails.
+        defer { publishSnapshot() }
         lastFetchDate = nil
         translations.removeAll()
         cdnEtags.removeAll()
@@ -500,19 +519,15 @@ public final class Tolgee {
             translations.removeAll()
             cdnEtags.removeAll()
             loadMemoryCache()
-
-            onTranslationsUpdatedSubscribers.forEach {
-                $0.yield(())
-            }
-        } else if didUpdateLocale {
-            onTranslationsUpdatedSubscribers.forEach {
-                $0.yield(())
-            }
-        } else {
+        } else if !didUpdateLocale {
             logger.debug("Custom locale is already set to \(locale.identifier), no changes made")
             return
         }
 
+        publishSnapshot()
+        onTranslationsUpdatedSubscribers.forEach {
+            $0.yield(())
+        }
         logger.debug("Set custom locale to \(locale.identifier)")
     }
 
