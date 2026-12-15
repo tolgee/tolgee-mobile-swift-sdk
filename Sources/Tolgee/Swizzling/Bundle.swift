@@ -16,22 +16,23 @@ extension Bundle {
         return original != nil && swizzled != nil
     }
 
-    @objc func swizzled_LocalizedString(
+    @objc dynamic func swizzled_LocalizedString(
         forKey key: String, value: String?, table tableName: String?
     ) -> String {
 
-        if Thread.isMainThread {
-            return MainActor.assumeIsolated {
-                Tolgee.shared.translate(
-                    key, table: tableName, bundle: self
-                )
-            }
-        } else {
-            return DispatchQueue.main.sync {
-                Tolgee.shared.translate(
-                    key, table: tableName, bundle: self
-                )
-            }
+        guard Thread.isMainThread else {
+            // Never wait for the main thread here. Frameworks localize strings on their own
+            // queues while holding locks the main thread may need, and waiting deadlocks the app.
+            // Tolgee's state lives on the main actor, so a lookup off the main thread gets the
+            // string bundled with the app. The implementations are exchanged, so this selector
+            // now reaches the original one.
+            return swizzled_LocalizedString(forKey: key, value: value, table: tableName)
+        }
+
+        return MainActor.assumeIsolated {
+            Tolgee.shared.translate(
+                key, table: tableName, bundle: self
+            )
         }
     }
 
