@@ -8,8 +8,10 @@ import Foundation
 /// Every lookup is scoped to its reference bundle. The app, a Swift package and a framework each
 /// carry their own set of localizations, so the same language resolves to a different `.lproj`
 /// (or to none) depending on the bundle the string is read from.
-@MainActor
-final class BundleRepository {
+///
+/// Safe to use from any thread, as the swizzled `Bundle` method looks strings up on whichever
+/// thread asks. The lock covers only the caches, bundles are resolved outside of it.
+final class BundleRepository: Sendable {
 
     private struct LanguageKey: Hashable {
         let referenceBundlePath: String
@@ -21,9 +23,13 @@ final class BundleRepository {
         let localeIdentifier: String
     }
 
-    private var bundles: [LanguageKey: Bundle] = [:]
-    // Holds misses too, so that a locale the bundle doesn't support is matched only once.
-    private var bundlesByLocale: [LocaleKey: Bundle?] = [:]
+    private struct Caches {
+        var bundles: [LanguageKey: Bundle] = [:]
+        // Holds misses too, so that a locale the bundle doesn't support is matched only once.
+        var bundlesByLocale: [LocaleKey: Bundle?] = [:]
+    }
+
+    private let caches = Locked(Caches())
 
     /// Retrieves the localized bundle a locale resolves to within the reference bundle.
     ///
@@ -39,7 +45,7 @@ final class BundleRepository {
         let cacheKey = LocaleKey(
             referenceBundlePath: referenceBundle.bundlePath, localeIdentifier: locale.identifier)
 
-        if let cached = bundlesByLocale[cacheKey] {
+        if let cached = caches.withLock({ $0.bundlesByLocale[cacheKey] }) {
             return cached
         }
 
@@ -50,7 +56,7 @@ final class BundleRepository {
             localizedBundle = bundle(for: language, referenceBundle: referenceBundle)
         }
 
-        bundlesByLocale.updateValue(localizedBundle, forKey: cacheKey)
+        caches.withLock { _ = $0.bundlesByLocale.updateValue(localizedBundle, forKey: cacheKey) }
         return localizedBundle
     }
 
@@ -71,7 +77,7 @@ final class BundleRepository {
         let cacheKey = LanguageKey(
             referenceBundlePath: referenceBundle.bundlePath, language: supportedLanguage)
 
-        if let bundle = bundles[cacheKey] {
+        if let bundle = caches.withLock({ $0.bundles[cacheKey] }) {
             return bundle
         }
 
@@ -79,7 +85,7 @@ final class BundleRepository {
             forResource: supportedLanguage, ofType: "lproj"
         ) {
             if let bundle = Bundle(path: path) {
-                bundles[cacheKey] = bundle
+                caches.withLock { $0.bundles[cacheKey] = bundle }
                 return bundle
             }
         }

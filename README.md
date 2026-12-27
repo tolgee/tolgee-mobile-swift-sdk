@@ -245,6 +245,8 @@ Bundle.main.localizedString(forKey: "welcome_message")
 NSLocalizedString("welcome_message", comment: "")
 ```
 
+These calls can be made from any thread.
+
 > [!NOTE]
 > Plural strings are currently not supported and will fall back to using the string bundled with the app.
 
