@@ -12,13 +12,6 @@ public enum TolgeeError: Error {
     case sdkNotInitialized
 }
 
-/// What a string lookup reads.
-private struct LookupState: Sendable {
-    // table - [key - TranslationEntry]
-    var translations: [String: [String: TranslationEntry]] = [:]
-    var customLocale: Locale? = nil
-}
-
 /// The main Tolgee SDK class for handling localization and translations.
 ///
 /// Tolgee provides a modern localization solution that supports:
@@ -50,10 +43,9 @@ public final class Tolgee {
         appVersionSignature: getAppVersionSignature(),
         bundleForLanguageDetection: .main)
 
-    /// Behind a lock instead of on the main actor, as the swizzled `Bundle` method looks strings
-    /// up on whichever thread asks. An update is applied in one locked step, so that a lookup on
-    /// another thread sees the state before it or after it, never a part of it.
-    nonisolated private let lookupState = Locked(LookupState())
+    /// The translations and the custom locale. They are not on the main actor, as the swizzled
+    /// `Bundle` method reads them on whichever thread asks for a string.
+    nonisolated let store = TranslationStore()
     private var cdnEtags: [String: String] = [:]
     private var cdnURL: URL?
 
@@ -61,7 +53,7 @@ public final class Tolgee {
     private var namespaces: Set<String> = []
 
     private var customLocale: Locale? {
-        lookupState.withLock { $0.customLocale }
+        store.customLocale
     }
 
     /// The active locale used by the SDK.
@@ -82,8 +74,6 @@ public final class Tolgee {
 
     private let fetchCdnService: FetchCdnService
     private let cache: CacheProtocol
-    // TODO: Make bundle repository mockable for testing
-    nonisolated private let bundleRepository = BundleRepository()
     private let bundleForLanguageDetection: Bundle
 
     /// Indicates whether the Tolgee SDK has been initialized.
@@ -181,7 +171,7 @@ public final class Tolgee {
 
         if ProcessInfo.processInfo.environment["TOLGEE_ENABLE_SWIZZLING"] == "true" {
             logger.debug("Swizzling Bundle methods (TOLGEE_ENABLE_SWIZZLING is set to true)")
-            Bundle.swizzle(for: self)
+            Bundle.swizzle(for: store)
         }
 
         let detectedCdnLanguage = try? resolveCdnLanguage(from: customLocale)
@@ -205,11 +195,9 @@ public final class Tolgee {
         cdnURL = cdn
         self.namespaces = namespaces
 
-        let cachedTranslations = loadMemoryCache()
-        lookupState.withLock {
-            $0.translations = cachedTranslations
-            $0.customLocale = customLocale == .current ? nil : customLocale
-        }
+        store.replace(
+            translations: loadMemoryCache(),
+            customLocale: customLocale == .current ? nil : customLocale)
 
         isInitialized = true
         logger.debug("Tolgee initialized with language: \(language), namespaces: \(namespaces)")
@@ -274,11 +262,7 @@ public final class Tolgee {
 
             try Task.checkCancellation()
 
-            lookupState.withLock {
-                for (table, translations) in response.translations {
-                    $0.translations[table] = translations
-                }
-            }
+            store.merge(response.translations)
 
             for (table, etag) in response.cdnEtags {
                 self.cdnEtags[table] = etag
@@ -354,8 +338,6 @@ public final class Tolgee {
     func translate(
         _ key: String, arguments: [CVarArg], table: String?, bundle: Bundle, locale providedLocale: Locale
     ) -> String {
-        let (translations, customLocale) = lookupState.withLock { ($0.translations, $0.customLocale) }
-
         if providedLocale != .current && customLocale != nil {
             logger.error(
                 "Both a custom locale is set on Tolgee and a different locale is provided in the translate() method. The custom locale on Tolgee will take precedence."
@@ -371,7 +353,7 @@ public final class Tolgee {
         }
 
         // First try to get translation from loaded translations
-        if let translationEntry = translations[table ?? ""]?[key], canUseDataFromCdn {
+        if let translationEntry = store.entry(forKey: key, table: table), canUseDataFromCdn {
             switch translationEntry {
             case .simple(let string):
                 // If we have arguments, try to format the string
@@ -421,7 +403,7 @@ public final class Tolgee {
         // its own default lookup is used, which is also what happens without a custom locale.
         var bundle = bundle
         if locale != .current {
-            if let localizedBundle = bundleRepository.localizedBundle(for: locale, in: bundle) {
+            if let localizedBundle = store.localizedBundle(for: locale, in: bundle) {
                 bundle = localizedBundle
             } else {
                 logger.error(
@@ -441,32 +423,6 @@ public final class Tolgee {
         return localizedString
     }
 
-    /// The lookup behind the swizzled `Bundle.localizedString(forKey:value:table:)`.
-    ///
-    /// Frameworks call that method on their own threads, at times while holding a lock the main
-    /// thread is waiting for. So this never waits for the main thread, and reads only what is
-    /// behind a lock. It returns what ``translate(_:_:table:bundle:locale:)`` returns for a call
-    /// without arguments.
-    nonisolated func localizedString(
-        forKey key: String, value: String?, table: String?, bundle: Bundle
-    ) -> String {
-        let (translations, customLocale) = lookupState.withLock { ($0.translations, $0.customLocale) }
-
-        // A plural entry needs a number to pick a variant, so only a simple one is used here.
-        if case .simple(let string) = translations[table ?? ""]?[key] {
-            return string
-        }
-
-        var bundle = bundle
-        if let customLocale,
-            let localizedBundle = bundleRepository.localizedBundle(for: customLocale, in: bundle)
-        {
-            bundle = localizedBundle
-        }
-
-        return bundle.originalLocalizedString(forKey: key, value: value, table: table)
-    }
-
     /// Clears all cached translations and ETag data.
     ///
     /// This method removes all cached files from the local cache,
@@ -475,7 +431,7 @@ public final class Tolgee {
     /// - Throws: An error if the cache clearing operation fails.
     public func clearCaches() throws {
         lastFetchDate = nil
-        lookupState.withLock { $0.translations.removeAll() }
+        store.removeAllTranslations()
         cdnEtags.removeAll()
         try cache.clearAll()
         logger.debug("Successfully cleared all cached translations and ETag data")
@@ -538,17 +494,13 @@ public final class Tolgee {
         if needsLanguageChange {
             lastFetchDate = nil
             cdnEtags.removeAll()
-            let cachedTranslations = loadMemoryCache()
-            lookupState.withLock {
-                $0.translations = cachedTranslations
-                $0.customLocale = newCustomLocale
-            }
+            store.replace(translations: loadMemoryCache(), customLocale: newCustomLocale)
 
             onTranslationsUpdatedSubscribers.forEach {
                 $0.yield(())
             }
         } else if didUpdateLocale {
-            lookupState.withLock { $0.customLocale = newCustomLocale }
+            store.setCustomLocale(newCustomLocale)
 
             onTranslationsUpdatedSubscribers.forEach {
                 $0.yield(())

@@ -59,12 +59,12 @@ struct SwizzlingTests {
     /// Switching the language loads one table after another. A lookup made in between has to get
     /// the previous language, not the new locale with a part of its tables.
     @Test func lookupDuringALanguageSwitchSeesThePreviousLanguage() throws {
-        let box = Locked<Tolgee?>(nil)
+        let box = Locked<TranslationStore?>(nil)
         let seen = Locked<[String]>([])
         let cache = ObservingCache { descriptor in
-            guard descriptor.language == "cs", let tolgee = box.withLock({ $0 }) else { return }
+            guard descriptor.language == "cs", let store = box.withLock({ $0 }) else { return }
             let strings = [nil, "menu"].map {
-                tolgee.localizedString(forKey: "greeting", value: nil, table: $0, bundle: .module)
+                store.localizedString(forKey: "greeting", value: nil, table: $0, bundle: .module)
             }
             seen.withLock { $0 += strings }
         }
@@ -72,7 +72,7 @@ struct SwizzlingTests {
         let tolgee = Tolgee(
             urlSession: MockURLSession(), cache: cache, appVersionSignature: nil,
             bundleForLanguageDetection: .module)
-        box.withLock { $0 = tolgee }
+        box.withLock { $0 = tolgee.store }
 
         tolgee.initialize(cdn: cdn, locale: Locale(identifier: "en_US"), namespaces: ["menu"])
         #expect(tolgee.translate("greeting", table: "menu") == "en")
@@ -92,7 +92,7 @@ struct SwizzlingTests {
     private func lookUpOffTheMainThread(
         _ keys: [String], value: String? = nil, in tolgee: Tolgee
     ) -> [String]? {
-        Bundle.swizzle(for: tolgee)
+        Bundle.swizzle(for: tolgee.store)
         defer { Bundle.unswizzle() }
 
         let result = Locked<[String]?>(nil)

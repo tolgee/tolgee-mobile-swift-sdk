@@ -10,23 +10,23 @@ extension Bundle {
 
     /// What the swizzled method needs while it is in place: where to look strings up, and the
     /// implementation it replaced. Behind a lock, as the method runs on whichever thread asks.
-    private static let swizzling = Locked<(tolgee: Tolgee, originalImplementation: IMP)?>(nil)
+    private static let swizzling = Locked<(store: TranslationStore, originalImplementation: IMP)?>(nil)
 
     @objc func swizzled_LocalizedString(
         forKey key: String, value: String?, table tableName: String?
     ) -> String {
         // Never wait for the main thread here. Frameworks localize strings on their own queues
         // while holding locks the main thread may need, and waiting for it deadlocks the app.
-        guard let tolgee = Bundle.swizzling.withLock({ $0?.tolgee }) else {
+        guard let store = Bundle.swizzling.withLock({ $0?.store }) else {
             // Unswizzled since this call started, so the selector reaches the original again.
             return localizedString(forKey: key, value: value, table: tableName)
         }
 
-        return tolgee.localizedString(forKey: key, value: value, table: tableName, bundle: self)
+        return store.localizedString(forKey: key, value: value, table: tableName, bundle: self)
     }
 
     @MainActor
-    class func swizzle(for tolgee: Tolgee) {
+    class func swizzle(for store: TranslationStore) {
         original = class_getInstanceMethod(
             self, #selector(Bundle.localizedString(forKey:value:table:)))!
         swizzled = class_getInstanceMethod(
@@ -35,7 +35,7 @@ extension Bundle {
         // Store the original implementation before swizzling
         let originalImplementation = method_getImplementation(original)
         swizzling.withLock {
-            $0 = (tolgee: tolgee, originalImplementation: originalImplementation)
+            $0 = (store: store, originalImplementation: originalImplementation)
         }
 
         method_exchangeImplementations(original, swizzled)
